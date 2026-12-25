@@ -236,12 +236,12 @@ def headland():
         h += math.sin(x*5.0)*math.cos(y*4.0)*0.12
         h += math.sin(x*11.0+1.3)*0.05
         h += random.uniform(-0.03, 0.03)
-        base = (fall ** 1.6)
+        t = min(1.0, fall / 0.55); base = t*t*(3 - 2*t) * (0.72 + 0.28*fall)   # cliffs, then a broad top
         v.co.z = (base + h*base) * 1.0
     me = bpy.data.meshes.new('headland'); bm.to_mesh(me); bm.free()
     ob = bpy.data.objects.new('headland', me)
-    ob.scale = (140, 110, 46)
-    ob.location = (240, 150, -2)
+    ob.scale = (150, 110, 27)
+    ob.location = (-285, 190, -2)
     coll.objects.link(ob); me.materials.append(mat_cliff())
     for p in me.polygons: p.use_smooth = True
     return ob
@@ -254,8 +254,8 @@ def lighthouse(x, y, zbase):
     glow = mat_emission('lh_lamp', (1.0, 0.92, 0.6, 1), 60.0)
     g = []
     g.append(cyl('lh_tower', (x, y, zbase+9), 2.4, 18, white, r2=1.7))
-    g.append(cyl('lh_band1', (x, y, zbase+6), 1.95, 2.2, red))
-    g.append(cyl('lh_band2', (x, y, zbase+12), 1.85, 2.2, red))
+    g.append(cyl('lh_band1', (x, y, zbase+6), 2.32, 2.6, red))
+    g.append(cyl('lh_band2', (x, y, zbase+12), 2.08, 2.6, red))
     g.append(cyl('lh_gallery', (x, y, zbase+18.1), 2.3, 0.6, dark))
     g.append(cyl('lh_lantern', (x, y, zbase+19.6), 1.5, 2.4, glow, segs=16))
     g.append(cyl('lh_cap', (x, y, zbase+21.2), 1.7, 0.9, dark, r2=0.1, segs=16))
@@ -266,6 +266,43 @@ def lighthouse(x, y, zbase):
     return g
 
 # ----------------------------------------------------------------- the ship
+def stem_x(z):
+    return 58.0 + 9.0 * min(1.0, max(0.0, (z + 2.0) / 11.0))
+
+def hull_half(x, z):
+    """Half-beam of the hull at station x, height z (waterline = 0, main deck = 9)."""
+    k = min(1.0, max(0.0, (z + 2.0) / 11.0))        # 0 at the keel, 1 at the deck
+    stem = stem_x(z)
+    if x >= stem: return 0.05
+    w = 10.2
+    if x > 22.0: w *= max(0.0, 1.0 - ((x - 22.0) / (stem - 22.0)) ** 2.2)
+    if x < -48.0: w *= 1.0 - 0.18 * ((-48.0 - x) / 11.0) ** 2
+    return max(0.05, w * (0.90 + 0.10 * k))
+
+def loft(name, z0, z1, mat, grow=0.0, nz=8, caps=True):
+    """Skin of the hull between two heights; grow pushes it proud for painted bands."""
+    bm = bmesh.new(); N = 90
+    rings = []
+    for i in range(N + 1):
+        side = []
+        for sgn in (-1, 1):
+            col = []
+            for j in range(nz + 1):
+                z = z0 + (z1 - z0) * j / nz
+                # stations run from the transom to the stem AT THIS HEIGHT, so the bow is raked
+                x = -59.0 + (stem_x(z) + grow + 59.0) * i / N
+                col.append(bm.verts.new((x, sgn * (hull_half(x, z) + grow), z)))
+            side.append(col)
+        rings.append(side)
+    for a, b in zip(rings, rings[1:]):
+        for q in (0, 1):
+            for j in range(nz): bm.faces.new((a[q][j], b[q][j], b[q][j+1], a[q][j+1]))
+        if caps: bm.faces.new((a[0][nz], b[0][nz], b[1][nz], a[1][nz]))
+    for ring in (rings[0], rings[-1]):
+        for j in range(nz): bm.faces.new((ring[0][j], ring[0][j+1], ring[1][j+1], ring[1][j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, mat)
+
 SHIP = None
 def ship():
     global SHIP
@@ -283,32 +320,14 @@ def ship():
 
     parts = []
     L = 118.0
-    # --- hull: a long box, bow (+X) and stern (-X) tapered via bmesh
-    bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
-    for v in bm.verts:
-        v.co = Vector((v.co.x*L, v.co.y*20.0, v.co.z*11.0))
-    for v in bm.verts:
-        fx = v.co.x / (L/2)
-        if fx > 0.55:                      # bow: pinch the sides to a stem
-            t = (fx-0.55)/0.45
-            v.co.y *= (1 - 0.9*t)
-            v.co.x += 4.0*t
-        elif fx < -0.6:                    # stern: slight taper + transom
-            t = (-fx-0.6)/0.4
-            v.co.y *= (1 - 0.25*t)
-        if v.co.z < 0:                     # give the keel a little deadrise
-            v.co.y *= 0.82
-    hull = mesh_obj('hull', bm, hull_white, (0, 0, 3.5))
-    bevel(hull, 0.4, 2)
-    parts.append(hull)
-    # boot stripe + red underbody as thin proud bands on the hull side
-    boot_b = box('boot', (2, 0, 7.9), (L*0.99, 20.4, 0.5), boot); parts.append(boot_b)
-    red_b = box('underbody', (0, 0, 1.2), (L*0.9, 20.6, 2.2), waterline); parts.append(red_b)
-    # name on the bow, port side (faces -Y, toward camera)
+    # --- hull: lofted sections with a raked, pointed bow, plus painted bands
+    parts.append(loft('hull', -2.0, 9.0, hull_white))
+    parts.append(loft('underbody', -1.9, 1.5, waterline, grow=0.06, caps=False))
+    parts.append(loft('boot', 8.1, 8.5, boot, grow=0.06, nz=1, caps=False))
     # (pi/2,0,0): faces -Y (port), up +Z, reading runs world +X = screen-right for
     # a camera on the -Y side, so the name reads correctly without any scale flip.
-    text_obj('ship_name', 'MAJESTIC PRINCESS', (34, -10.28, 6.2),
-             (math.radians(90), 0, 0), 1.6, dark)
+    text_obj('ship_name', 'MAJESTIC PRINCESS', (8, -10.22, 5.6),
+             (math.radians(90), 0, 0), 2.4, dark)
 
     # --- superstructure: a nearly solid white block of cabin decks that only
     # tapers near the top, each with a lit window band. The lower decks run
@@ -318,10 +337,9 @@ def ship():
     dh = 3.2
     for i in range(decks):
         z = base_z + i*dh
-        dl = L*0.95 - i*1.2      # only a gentle taper, so the decks read as one white hull
-        dw = 19.4 - i*0.16
-        if dl < 24: break
-        cx = -1.0 - i*0.5
+        aft, fore = -55.0 + i*1.3, 41.0 - i*1.6   # stays inside the full-width part of the hull
+        dl, cx = fore - aft, (fore + aft) / 2
+        dw = 18.6 - i*0.16
         d = box(f'deck_{i}', (cx, 0, z+dh/2), (dl, dw, dh), super_white)
         parts.append(d)
         # one slim lit cabin-window row high on each deck, slightly proud of the white wall
@@ -330,11 +348,12 @@ def ship():
 
     top_z = base_z + decks*dh
     # --- sun deck clutter: domes (pool canopy), bridge, mast, funnel
-    sphere('dome1', (18, 0, top_z+0.5), 3.0, super_white, rings=10, segs=20)
-    sphere('dome2', (26, 0, top_z+0.3), 2.2, glass, rings=10, segs=20)
-    # bridge wings up front
-    box('bridge', (40, 0, base_z+decks*2.7-3.0), (10, 20.5, 2.4), super_white)
-    box('bridge_glass', (41.2, -10.4, base_z+decks*2.7-3.0), (8, 0.1, 1.4), glass)
+    sphere('dome1', (4, 0, top_z+0.5), 3.0, super_white, rings=10, segs=20)
+    sphere('dome2', (11, 0, top_z+0.3), 2.2, glass, rings=10, segs=20)
+    # bridge wings across the front of the seventh deck
+    bz, bx = base_z + 6*dh + dh/2, 41.0 - 6*1.6 + 0.5
+    box('bridge', (bx, 0, bz), (6, 21.5, 2.4), super_white)
+    box('bridge_glass', (bx, 0, bz+0.2), (6.12, 21.62, 1.1), glass)
     # funnel aft: a big rounded blue stack with a gold band (Princess-style)
     fx = -30
     fn = box('funnel', (fx, 0, top_z+5.5), (9, 10, 12), funnel_blue)
@@ -342,15 +361,16 @@ def ship():
     box('funnel_band', (fx, 0, top_z+9.6), (9.3, 10.3, 1.1), gold)
     box('funnel_wing_l', (fx, 6.2, top_z+4.5), (7, 1.2, 9), funnel_blue)
     box('funnel_wing_r', (fx, -6.2, top_z+4.5), (7, 1.2, 9), funnel_blue)
-    # radar mast on the bridge
-    cyl('mast', (42, 0, base_z+decks*2.7+3.0), 0.25, 7, dark, segs=10)
-    box('yard', (42, 0, base_z+decks*2.7+5.0), (0.2, 5, 0.2), dark)
-    point_light('mast_lamp', (42, 0, base_z+decks*2.7+6.6), 40, (0.9,0.1,0.08), 0.15)
+    # radar mast above the bridge
+    cyl('mast', (20, 0, top_z+3.5), 0.25, 7, dark, segs=10)
+    box('yard', (20, 0, top_z+5.0), (0.2, 5, 0.2), dark)
+    point_light('mast_lamp', (20, 0, top_z+7.4), 40, (0.9,0.1,0.08), 0.15)
 
     # --- lifeboats along the promenade, port side, via array
-    lb = cyl('lifeboat', (34, -9.6, base_z+3.2), 1.0, 3.6, orange, segs=12, rot=(0, math.radians(90), 0))
+    lb = cyl('lifeboat', (28, -10.1, base_z+1.4), 0.95, 4.2, orange, segs=12, rot=(0, math.radians(90), 0))
     bevel(lb, 0.5, 3)
-    array_mod(lb, 12, (-6.0, 0, 0))
+    # the array offset is in LOCAL space: after the 90 deg Y turn, local Z is world X
+    array_mod(lb, 12, (0, 0, -6.4))
     parts.append(lb)
 
     # --- warm glow sources so the lit decks cast real light on the water/mist
@@ -374,11 +394,18 @@ def build():
     for v in bm.verts: v.co = Vector((v.co.x*3000, v.co.y*3000, 0))
     sea = mesh_obj('sea', bm, mat_sea(), (0, 400, 0))
     # faint wake behind the ship
-    wk = box('wake', (-70, -2, 0.05), (90, 7, 0.02), mat_foam('wake'))
+    wk = box('wake', (-108, 0, 0.05), (96, 9, 0.02), mat_foam('wake'))
     headland()
-    lighthouse(250, 90, 20)
+    # stand the lighthouse on the terrain, wherever the displaced surface is
+    bpy.context.view_layer.update()
+    lx, ly = -262, 150
+    land = bpy.data.objects['headland']; inv = land.matrix_world.inverted()
+    hit, loc, _, _ = land.ray_cast(inv @ Vector((lx, ly, 200)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
+    assert hit, 'lighthouse is not above the headland'
+    lz = (land.matrix_world @ loc).z; print('LIGHTHOUSE base z', round(lz, 1))
+    lighthouse(lx, ly, lz - 0.6)
     # a distant second rock stack
-    sphere('rock', (300, 30, 1), 7, mat_simple('rock', (0.12,0.12,0.11,1), 0.9), rings=8, segs=12)
+    sphere('rock', (-190, 60, 0), 5, mat_simple('rock', (0.12,0.12,0.11,1), 0.9), rings=8, segs=12)
     ship()
 
 build()
@@ -416,7 +443,7 @@ fo.rotation_euler = (math.radians(-55), 0, math.radians(-120)); coll.objects.lin
 
 # a 3/4 bow beauty angle off the lit port side; a Track-To keeps it aimed
 tgt = bpy.data.objects.new('cam_target', None); tgt.location = (-4, 0, 15); coll.objects.link(tgt)
-cam_d = bpy.data.cameras.new('cam'); cam_d.lens = 45; cam_d.sensor_width = 36
+cam_d = bpy.data.cameras.new('cam'); cam_d.lens = 40; cam_d.sensor_width = 36
 cam_d.dof.use_dof = True; cam_d.dof.focus_distance = 205; cam_d.dof.aperture_fstop = 4.5
 cam = bpy.data.objects.new('cam', cam_d); cam.location = (86, -192, 12)
 coll.objects.link(cam); scene.camera = cam
@@ -438,7 +465,7 @@ scene.cycles.caustics_reflective = False; scene.cycles.caustics_refractive = Fal
 scene.cycles.sample_clamp_indirect = 8.0; scene.cycles.blur_glossy = 1.0
 scene.cycles.volume_step_rate = 1.0; scene.cycles.volume_max_steps = 256
 scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Medium High Contrast'
-scene.view_settings.exposure = 0.3
+scene.view_settings.exposure = -0.25
 scene.render.image_settings.file_format = 'PNG'; scene.render.image_settings.color_depth = '16'
 
 # compositor: bloom, subtle chromatic aberration, colour grade, vignette

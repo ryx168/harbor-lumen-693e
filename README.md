@@ -45,7 +45,7 @@ A quick cheap check: `SHIP_RES=40 SHIP_SAMPLES=24 blender -b -P build_ship.py --
 ## What is in the scene
 
 - A calm dawn sea (procedural wave + noise bump, glossy water) with the ship's reflection
-- The Majestic Princess: a tapered white hull with a navy waterline band and the ship's
+- The Majestic Princess: a lofted white hull with a raked bow, a navy waterline band and the ship's
   name, nine tiered white passenger decks each with a lit cabin-window row (a Brick
   texture gated by noise so only some cabins are lit at dawn)
 - A deep-blue Princess-style funnel with a gold band, a bridge with glass, a radar mast
@@ -66,4 +66,8 @@ A quick cheap check: `SHIP_RES=40 SHIP_SAMPLES=24 blender -b -P build_ship.py --
 - Light the camera-facing side. A low sun placed behind the ship backlights it, so the
   visible faces go to shadow and only the top edges catch light (a venetian-blind look).
   The key sun is matched to the sky's sun and set on the camera's side.
+- An Array modifier's constant offset is in LOCAL space. The first version offset the
+  rotated lifeboats along local X, which stacked them into the sky instead of along the deck.
+- Tapering an 8-vertex cube makes one long wedge, not a hull. The hull is now lofted from
+  sections that end at the raked stem at each height.
 - Writing this script through a Bash heredoc fails with ENAMETOOLONG on Windows; use a file write.
